@@ -322,6 +322,9 @@ sbatch --array=1-$(grep -c . generators_list) generators.sbatch
 
 ## Full TaskFarmer comparison: B and C
 
+The [campaign report](report.md) records the B/C measurements and the plan and execution record for
+scaling to 500 and 10,000 simulation tasks.
+
 See [README_b.md](README_b.md) for the per-task container walkthrough and
 [README_c.md](README_c.md) for the shared-container walkthrough, including startup, physics steps,
 outputs, monitoring, and restart behavior.
