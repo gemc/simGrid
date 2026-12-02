@@ -30,7 +30,8 @@ Requirements = ((HAS_SINGULARITY =?= true) && \
 
 
 # Comma-separated, no spaces between entries.
-+UNDESIRED_Sites = "NMSU_DISCOVERY,Clemson-Palmetto"
+#+UNDESIRED_Sites = "NMSU_DISCOVERY,Clemson-Palmetto"
++UNDESIRED_Sites = ""
 
 # Pelican / OSDF authentication token.
 use_oauth_services = jlab_clas12
