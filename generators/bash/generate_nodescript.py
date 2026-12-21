@@ -60,6 +60,16 @@ BG_CONFIGURATION_OVERRIDES = {
 }
 
 
+def _skip_geant4_modules(version):
+	if version == "dev":
+		return True
+	try:
+		parts = tuple(int(part) for part in str(version).split("."))
+	except ValueError:
+		return False
+	return parts[0] >= 7
+
+
 def generate_nodescript(sconfiguration, user_submission_id, test=False,
                         output_file=NODESCRIPT):
 	"""Write nodescript.sh and return the file path.
@@ -107,8 +117,9 @@ def generate_nodescript(sconfiguration, user_submission_id, test=False,
 		' \\\n    "{}"'.format(module_name) for module_name in modules_to_load
 	)
 	clean_and_check = (
-		'run_timed clean_and_check_environment "{username}"{modules}\n'
+		'run_timed clean_and_check_environment "{username}"{options}{modules}\n'
 	).format(
+		options=" --skip-geant4-modules" if _skip_geant4_modules(sconfiguration.gemcv) else "",
 		modules=module_check_args,
 		username=sconfiguration.username or "unknown",
 	)

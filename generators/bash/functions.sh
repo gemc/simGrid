@@ -225,7 +225,7 @@ report_osg_environment() {
 # -- clean_and_check_environment --
 # Print job header, clear inherited LMOD state, initialize module paths, unload
 # pilot modules, and check that required modules can be resolved.
-# Args: <submitted_by> <module>...
+# Args: <submitted_by> [--skip-geant4-modules] <module>...
 clean_and_check_environment() {
     local submitted_by="$1"
     shift
@@ -268,7 +268,11 @@ clean_and_check_environment() {
         return $EC_ENVIRONMENT
     }
     module use /cvmfs/jlab.opensciencegrid.org/hallb/clas12/sw/modulefiles
-    module use /cvmfs/jlab.opensciencegrid.org/geant4/modules
+    if [[ ${1:-} == --skip-geant4-modules ]]; then
+        shift
+    else
+        module use /cvmfs/jlab.opensciencegrid.org/geant4/modules
+    fi
 
     unload_module_if_loaded gemc
     unload_module_if_loaded coatjava
