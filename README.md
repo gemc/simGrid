@@ -14,10 +14,13 @@
 ### Steps executed
 
 **1. Capacity check**
-Queries HTCondor for the number of running + idle jobs owned by `gemc`.
-If the count is above `--max-submitted-jobs` (default 80,000 in both production and `--devel`),
-submission is aborted.
-Requires the `htcondor2` Python package (available on the submit node); use `--test` to skip.
+Queries HTCondor once through `htcondor2` for jobs owned by `gemc`. The log includes the query time,
+host, Python environment, HTCondor version, constraint, projection, duration, and counts by status.
+Compare the raw idle and running counts with the totals grouped by cluster. Ads missing a cluster ID
+appear in the raw counts and are skipped during grouping.
+When the grouped idle and running total reaches or exceeds `--max-submitted-jobs` (80,000 in production or
+90,000 with `--devel`), the script skips submission. This check precedes batch selection, so a new batch
+can take the queue above the threshold. A failed query stops submission. `--test` skips this check.
 
 **2. Fetch job from the database**
 Connects to `CLAS12OCR` (or `CLAS12TEST` with `--devel`) and retrieves the first job whose

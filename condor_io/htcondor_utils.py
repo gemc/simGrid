@@ -1,8 +1,11 @@
-from typing import Dict, Optional, Any
+import socket
+import sys
+from collections import Counter
 from datetime import datetime, timezone
+from time import monotonic
+from typing import Dict, Optional, Any
 
 import htcondor2 as htcondor
-from typing import Dict, Optional, Any
 
 # HTCondor JobStatus codes
 # 0 = UNEXPANDED, 1 = IDLE, 2 = RUNNING, 3 = REMOVED, 4 = COMPLETED, 5 = HELD, 6 = TRANSFERRING_OUTPUT, 7 = SUSPENDED
@@ -34,7 +37,7 @@ def format_submitted_time(epoch: Optional[int]) -> str:
 	return dt.strftime("%m/%d %H:%M")
 
 
-def get_owner_batches(owner: str) -> Dict[int, Dict[str, Any]]:
+def get_owner_batches(owner: str, diagnostics: bool = False) -> Dict[int, Dict[str, Any]]:
 	"""
 	Query the schedd for all jobs owned by `owner`, then group them by ClusterId.
 
@@ -44,6 +47,7 @@ def get_owner_batches(owner: str) -> Dict[int, Dict[str, Any]]:
 
 	Args:
 		owner: Condor Owner (e.g. "gemc").
+		diagnostics: Log the query and raw job counts for the submission capacity check.
 
 	Returns:
 		Dict keyed by ClusterId. Each value contains:
@@ -58,10 +62,21 @@ def get_owner_batches(owner: str) -> Dict[int, Dict[str, Any]]:
 	# Robust constraint: ensure Owner exists and matches exactly
 	constraint = f'(Owner =!= UNDEFINED) && (Owner == "{owner}")'
 
-	ads = schedd.query(
-		constraint=constraint,
-		projection=["Owner", "ClusterId", "ProcId", "JobStatus", "QDate", "TotalSubmitProcs",
-		            "JobPrio"], )
+	projection = ["Owner", "ClusterId", "ProcId", "JobStatus", "QDate", "TotalSubmitProcs", "JobPrio"]
+	if diagnostics:
+		print(f"Query time: {datetime.now().astimezone().isoformat(timespec='seconds')}")
+		print(f"Host: {socket.gethostname()} | Schedd: {getattr(schedd, 'name', None) or 'local default'}")
+		print(f"Python: {sys.executable} | htcondor2: {htcondor.__file__}")
+		print(f"HTCondor: {htcondor.version()}")
+		print(f"Constraint: {constraint}")
+		print(f"Projection: {', '.join(projection)}")
+		statuses = Counter()
+		missing_cluster = 0
+		started = monotonic()
+
+	ads = schedd.query(constraint=constraint, projection=projection)
+	if diagnostics:
+		print(f"Query duration: {monotonic() - started:.3f} seconds")
 
 	batches: Dict[int, Dict[str, Any]] = {}
 
@@ -71,6 +86,11 @@ def get_owner_batches(owner: str) -> Dict[int, Dict[str, Any]]:
 		status_code = ad.get("JobStatus")
 		qdate = ad.get("QDate")
 		total_submit_procs = ad.get("TotalSubmitProcs")
+
+		if diagnostics:
+			statuses[status_code] += 1
+			if cluster_id is None:
+				missing_cluster += 1
 
 		if cluster_id is None:
 			continue
@@ -131,7 +151,34 @@ def get_owner_batches(owner: str) -> Dict[int, Dict[str, Any]]:
 			# so we intentionally do not subtract them from DONE.
 			pass
 
+	if diagnostics:
+		print(f"Returned ads: {sum(statuses.values())} | Clusters: {len(batches)}")
+		print(f"Skipped ads missing ClusterId: {missing_cluster}")
+		print(f"Raw statuses: {statuses[1]} idle, {statuses[2]} running, {statuses[5]} held, "
+		      f"{statuses[3]} removed, {statuses[4]} completed")
+		print(f"Other statuses: {statuses[0]} unexpanded, {statuses[6]} transferring output, "
+		      f"{statuses[7]} suspended, {statuses[None]} missing JobStatus")
+		unknown = {code: n for code, n in statuses.items() if code is not None and code not in JOB_STATUS}
+		if unknown:
+			print(f"Unknown JobStatus counts: {unknown}")
+		print(f"Raw idle + running: {statuses[1] + statuses[2]}")
+
 	return batches
+
+
+def is_under_job_limit(owner: str, max_jobs: int = 80000) -> bool:
+	"""Log the capacity decision using the same queue snapshot as the raw diagnostics."""
+	print(f"Owner: {owner} | Running + idle limit: {max_jobs}")
+	batches = get_owner_batches(owner, diagnostics=True)
+	idle = sum(batch["counts"]["IDLE"] for batch in batches.values())
+	running = sum(batch["counts"]["RUN"] for batch in batches.values())
+	total = idle + running
+	print(f"Grouped counts: {idle} idle + {running} running = {total} jobs")
+	if total >= max_jobs:
+		print(f"Job limit reached: {total} >= {max_jobs}. Skipping submission.")
+		return False
+	print(f"Capacity check passed: {total} < {max_jobs}. Remaining capacity: {max_jobs - total} jobs.")
+	return True
 
 
 def set_cluster_job_priority(cluster_id: int, priority: int) -> Any:
@@ -151,27 +198,6 @@ def set_cluster_job_priority(cluster_id: int, priority: int) -> Any:
 		attr="JobPrio",
 		value=str(int(priority)),
 	)
-
-
-def is_under_job_limit(owner, max_jobs=80000):
-	# type: (str, int) -> bool
-	"""
-	Return True if owner's total running+idle jobs are at or below max_jobs.
-
-	Args:
-		owner:    HTCondor owner string (e.g. "gemc").
-		max_jobs: Maximum allowed running+idle jobs before submission is blocked.
-
-	Returns:
-		True  — under or at the limit, safe to submit.
-		False — over the limit, submission should be deferred.
-	"""
-	batches = get_owner_batches(owner)
-	total = sum(
-		b["counts"]["RUN"] + b["counts"]["IDLE"]
-		for b in batches.values()
-	)
-	return total <= max_jobs
 
 
 def apply_priority_map(priority_map: Dict[int, Dict[str, Any]], skip_zero: bool = True) -> Dict[int, Dict[str, Any]]:

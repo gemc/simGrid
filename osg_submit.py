@@ -113,7 +113,7 @@ def build_parser():
         "--test",
         action="store_true",
         default=False,
-        help="Test mode: skip htcondor2 capacity check and use a pelican mockup "
+        help="Test mode: skip the HTCondor capacity check and use a pelican mockup "
              "for type-2 lund files. Without this flag, missing dependencies fail.",
     )
     parser.add_argument(
@@ -160,28 +160,17 @@ def main(argv=None):
         )
 
     print("\nStep 1: Capacity check")
-    # requires htcondor2, only available on the submit node.
-    try:
-        from condor_io.htcondor_utils import is_under_job_limit
-        if not is_under_job_limit(DEFAULT_OWNER, max_jobs=args.max_submitted_jobs):
-            print("Job limit reached: '{}' has >= {} running+idle jobs. Skipping.".format(
-                DEFAULT_OWNER, args.max_submitted_jobs
-            ))
-            # Reaching the job limit is a normal back-pressure condition, not an
-            # error: there is simply no capacity to submit right now. Return 0 so
-            # the caller (cron/wrapper) does not treat the skip as a failure.
-            return 0
-        print("Capacity check passed: under {} jobs for owner '{}'.".format(
-            args.max_submitted_jobs, DEFAULT_OWNER
-        ))
-    except ImportError:
-        if not args.test:
-            print("htcondor2 not available. Use --test to skip the capacity check.")
+    if args.test:
+        _print_test_warning(["TEST MODE: skipping job capacity check."])
+    else:
+        try:
+            from condor_io.htcondor_utils import is_under_job_limit
+            under_limit = is_under_job_limit(DEFAULT_OWNER, max_jobs=args.max_submitted_jobs)
+        except Exception as exc:
+            print("Capacity check failed for '{}': {}: {}".format(DEFAULT_OWNER, type(exc).__name__, exc))
             return 1
-        _print_test_warning([
-            "TEST MODE: htcondor2 not found.",
-            "Skipping job capacity check.",
-        ])
+        if not under_limit:
+            return 0  # Normal back-pressure for the cron wrapper.
 
     print("\nStep 2: Fetch job from the database")
     try:
